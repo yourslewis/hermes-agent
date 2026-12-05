@@ -1,11 +1,16 @@
 """Minimal Slack interview ingress, before context hydration and media reads."""
-from gateway.interview import get_controller
+from gateway.interview import get_controller, interview_runner, interview_scope
 from gateway.platforms.base import MessageEvent
 
 
 async def route_slack_interview(adapter, event, payload, text):
     """Return true when this event must not enter ordinary Slack ingress."""
-    runner = getattr(getattr(adapter, '_message_handler', None), '__self__', None)
+    with interview_scope(adapter):
+        return await _route_slack_interview(adapter, event, payload, text)
+
+
+async def _route_slack_interview(adapter, event, payload, text):
+    runner = interview_runner(adapter)
     if runner is None:
         return False
     team_id = adapter._event_team_id(event, payload)
@@ -76,8 +81,16 @@ async def route_slack_interview(adapter, event, payload, text):
         import logging
         logging.getLogger(__name__).exception('Interview ingress state lookup failed closed')
         return True
-    if not command and (not rec or rec['phase'] == 'exited'):
-        return False
+    if not rec or rec['phase'] == 'exited':
+        if not command:
+            return False
+        event_thread_ts = event.get('thread_ts')
+        if channel_type != 'im' and bot_uid and not await adapter._channel_gate_allows(
+                channel_id=channel_id, routing_text=routing_text, bot_uid=bot_uid,
+                is_mentioned=mentioned, is_thread_reply=bool(event_thread_ts and event_thread_ts != event.get('ts')),
+                event_thread_ts=event_thread_ts, user_id=source.user_id,
+                team_id=team_id, is_dm=is_dm, force_process=bool(event.get('_hermes_force_process'))):
+            return True
     sender_is_bot = adapter._event_declares_bot_sender(event)
     if not sender_is_bot and source.user_id != bot_uid:
         sender_is_bot = await adapter._resolve_user_is_bot(

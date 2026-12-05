@@ -5745,6 +5745,14 @@ class SlackAdapter(BasePlatformAdapter):
 
     async def _handle_clarify_action(self, ack, body, action) -> None:
         """Handle a clarify button click (a choice or "Other") from Block Kit."""
+        if action.get("value", "").startswith("iv:"):
+            from gateway.interview import interview_scope
+            with interview_scope(self):
+                await self._dispatch_clarify_action(ack, body, action)
+            return
+        await self._dispatch_clarify_action(ack, body, action)
+
+    async def _dispatch_clarify_action(self, ack, body, action) -> None:
         started = await self._begin_interaction(ack, body, action, "clarify", team_scoped=False)
         if started is None:
             return
