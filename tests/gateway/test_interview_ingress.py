@@ -32,6 +32,7 @@ class Runner:
 
 def setup_ingress(tmp_path):
     adapter = _make_adapter()
+    adapter.config.extra['require_mention'] = False
     runner = Runner(adapter, tmp_path)
     adapter.set_message_handler(runner.handle)
     adapter._resolve_user_is_bot = AsyncMock(return_value=False)
@@ -54,6 +55,18 @@ def slack_event(text='My answer', **kwargs):
     return dict(type='message', channel='C1', channel_type='channel', team='T1',
                 user='U1', ts='2.000', thread_ts='1.000', client_msg_id='human',
                 text=text, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_new_interview_obeys_channel_mention_requirement(tmp_path):
+    adapter, runner = setup_ingress(tmp_path)
+    adapter.config.extra['require_mention'] = True
+    event = slack_event('!interview Dashboard')
+    event.pop('thread_ts')
+    adapter._should_wake_on_unmentioned_message = AsyncMock(return_value=False)
+    await adapter._handle_slack_message(event)
+    adapter.handle_message.assert_not_awaited()
+    runner._interview_turn.assert_not_awaited()
 
 
 def seed_interview(adapter, runner):
@@ -131,6 +144,8 @@ async def test_interview_ingress_preserves_admission_policy(tmp_path, active, po
         event['channel_type'] = 'im'
     else:
         adapter.config.extra[policy] = True
+        if policy == 'strict_mention':
+            adapter.config.extra['require_mention'] = True
         if policy == 'ignore_other_user_mentions':
             event['text'] = '<@U_OTHER> ' + event['text']
     await adapter._handle_slack_message(event)

@@ -1,6 +1,7 @@
 """Durable, owner-bound interview routing, isolated from the ordinary agent."""
 from __future__ import annotations
 import asyncio
+from contextlib import nullcontext
 import hashlib
 import json
 import logging
@@ -30,8 +31,23 @@ async def route_interview(runner, event):
     return await get_controller(runner).handle(event)
 
 
+def interview_runner(adapter):
+    return getattr(adapter, '_interview_runner', None) or getattr(
+        getattr(adapter, '_message_handler', None), '__self__', None)
+
+
+def interview_scope(adapter):
+    runner = getattr(adapter, '_interview_runner', None)
+    return runner._standalone_launch_scope() if runner is not None else nullcontext()
+
+
 async def adapter_interview_admission(adapter, event):
-    runner = getattr(getattr(adapter, '_message_handler', None), '__self__', None)
+    with interview_scope(adapter):
+        return await _adapter_interview_admission(adapter, event)
+
+
+async def _adapter_interview_admission(adapter, event):
+    runner = interview_runner(adapter)
     if runner is None:
         return False  # Multiplex entry is separately refused by the core router.
     try:
@@ -61,7 +77,7 @@ async def adapter_interview_admission(adapter, event):
 
 
 async def handle_interview_action(adapter, body, clarify_id, token):
-    runner = getattr(getattr(adapter, '_message_handler', None), '__self__', None)
+    runner = interview_runner(adapter)
     if runner is None:
         return
     channel = body.get('channel', {}).get('id', '')
